@@ -142,6 +142,7 @@ export const KpiSheetEditor: React.FC<{
       onClose={onClose}
       title={`KPI sheet — ${userName}`}
       description="Each member has their own metrics, targets and points. Scores are recalculated from the saved daily updates."
+      maxWidth="max-w-5xl"
     >
       <div className="space-y-3">
         {error && <InlineAlert tone="danger">{error}</InlineAlert>}
@@ -151,7 +152,7 @@ export const KpiSheetEditor: React.FC<{
           <p className="text-[13px] text-muted">Loading…</p>
         ) : (
           <div className="space-y-2">
-            <div className="hidden gap-2 px-1 text-[11px] uppercase tracking-[0.06em] text-faint sm:grid sm:grid-cols-[1fr_1fr_64px_64px_64px_32px]">
+            <div className="hidden gap-2 px-1 text-[11px] uppercase tracking-[0.06em] text-faint sm:grid sm:grid-cols-[1.6fr_1.5fr_84px_84px_76px_32px]">
               <span>Metric</span>
               <span>Counted from</span>
               <span>Daily</span>
@@ -162,7 +163,7 @@ export const KpiSheetEditor: React.FC<{
             {rows.map((row, index) => (
               <div
                 key={index}
-                className="grid gap-1.5 rounded-lg border border-line p-2 sm:grid-cols-[1fr_1fr_64px_64px_64px_32px] sm:items-center sm:border-0 sm:p-0"
+                className="grid gap-1.5 rounded-lg border border-line p-2 sm:grid-cols-[1.6fr_1.5fr_84px_84px_76px_32px] sm:items-center sm:border-0 sm:p-0"
               >
                 <TextInput
                   value={row.label}

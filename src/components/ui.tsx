@@ -408,10 +408,15 @@ export const Modal: React.FC<{
   description?: string;
   children: React.ReactNode;
   wide?: boolean;
-}> = ({ open, onClose, title, description, children, wide }) => {
+  maxWidth?: string;
+}> = ({ open, onClose, title, description, children, wide, maxWidth }) => {
   if (!open) return null;
   return (
-    <ModalShell onClose={onClose} maxWidth={wide ? 'max-w-lg' : 'max-w-md'} label={title}>
+    <ModalShell
+      onClose={onClose}
+      maxWidth={maxWidth ?? (wide ? 'max-w-lg' : 'max-w-md')}
+      label={title}
+    >
       <ModalHeader title={title} description={description} onClose={onClose} />
       <div className="px-5 sm:px-6 py-4 overflow-y-auto">{children}</div>
     </ModalShell>
