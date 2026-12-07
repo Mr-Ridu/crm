@@ -37,6 +37,54 @@ export interface Lot {
   columns?: LotColumn[];
 }
 
+// ---- KPI (a member logs daily work, points are computed server-side) ----
+export interface KpiCountPoints {
+  count: number;
+  points: number;
+}
+
+export type KpiField = 'calls' | 'whatsapp' | 'followups' | 'meetings' | 'closed';
+
+export interface KpiLog {
+  id: number;
+  workDate: string;
+  calls: number;
+  whatsapp: number;
+  followups: number;
+  meetings: number;
+  closed: number;
+  note: string;
+  points: number;
+}
+
+export interface KpiSummary {
+  month: string;
+  userId: number;
+  name: string;
+  avatarColor: string;
+  points: number;
+  target: number;
+  percent: number;
+  breakdown: Record<KpiField, KpiCountPoints>;
+  weights: Record<KpiField, number>;
+  daysLogged: number;
+  today: KpiLog | null;
+  logs: KpiLog[];
+  rank: number;
+  teamSize: number;
+}
+
+export interface KpiTeamRow {
+  userId: number;
+  name: string;
+  role: Role;
+  avatarColor: string;
+  points: number;
+  target: number;
+  daysLogged: number;
+  lastLogDate: string | null;
+}
+
 // ---- District allocation grid (one niche campaign x the 64 districts) ----
 export interface DistrictAssignee {
   id: number;

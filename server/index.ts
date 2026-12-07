@@ -2671,6 +2671,261 @@ if (fs.existsSync(path.join(distDir, 'index.html'))) {
   });
 }
 
+// 2c. KPI (members log their daily work, points are computed from the log)
+const KPI_WEIGHTS = { calls: 1, whatsapp: 1, followups: 2, meetings: 3, closed: 5 } as const;
+const KPI_FIELDS = ['calls', 'whatsapp', 'followups', 'meetings', 'closed'] as const;
+
+function localDateString(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function isValidMonth(value: unknown): value is string {
+  return typeof value === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
+}
+
+function isValidDate(value: unknown): value is string {
+  return typeof value === 'string' && /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(value);
+}
+
+function kpiPointsOf(row: any): number {
+  let points = 0;
+  for (const field of KPI_FIELDS) points += (Number(row?.[field]) || 0) * KPI_WEIGHTS[field];
+  return points;
+}
+
+function kpiMonthTotals(month: string, userId?: number) {
+  const where = userId ? 'user_id = ? AND' : '';
+  const params = userId ? [userId, month] : [month];
+  return db
+    .prepare(
+      `SELECT user_id, COUNT(*) AS days_logged,
+              SUM(calls) AS calls, SUM(whatsapp) AS whatsapp, SUM(followups) AS followups,
+              SUM(meetings) AS meetings, SUM(closed) AS closed,
+              MAX(work_date) AS last_log_date
+         FROM kpi_logs WHERE ${where} substr(work_date, 1, 7) = ?
+        GROUP BY user_id`
+    )
+    .all(...params) as any[];
+}
+
+app.get('/api/kpi/summary', (req, res) => {
+  const current = getCurrentUser(req);
+  if (!current) {
+    res.status(401).json({ error: 'Unauthorized' });
+    return;
+  }
+
+  const month = isValidMonth(req.query.month) ? req.query.month : localDateString(new Date()).slice(0, 7);
+  const wanted = Number(req.query.userId || current.id);
+  const userId = Number.isInteger(wanted) && wanted > 0 ? wanted : current.id;
+  if (userId !== current.id && current.role !== 'admin') {
+    res.status(403).json({ error: 'You can only see your own KPI' });
+    return;
+  }
+
+  const user = db
+    .prepare('SELECT id, name, avatar_color, role FROM users WHERE id = ? AND active = 1')
+    .get(userId) as { id: number; name: string; avatar_color: string; role: string } | undefined;
+  if (!user) {
+    res.status(404).json({ error: 'User not found' });
+    return;
+  }
+
+  const logs = db
+    .prepare(
+      `SELECT id, work_date, calls, whatsapp, followups, meetings, closed, note
+         FROM kpi_logs WHERE user_id = ? AND substr(work_date, 1, 7) = ?
+        ORDER BY work_date DESC`
+    )
+    .all(userId, month) as any[];
+
+  const breakdown: Record<string, { count: number; points: number }> = {};
+  for (const field of KPI_FIELDS) {
+    let count = 0;
+    for (const row of logs) count += Number(row[field]) || 0;
+    breakdown[field] = { count, points: count * KPI_WEIGHTS[field] };
+  }
+
+  const points = KPI_FIELDS.reduce((sum, field) => sum + breakdown[field].points, 0);
+  const targetRow = db
+    .prepare('SELECT target_points FROM kpi_targets WHERE user_id = ? AND month = ?')
+    .get(userId, month) as { target_points: number } | undefined;
+  const target = Number(targetRow?.target_points) || 0;
+  const percent = target > 0 ? Math.round((points / target) * 100) : 0;
+
+  const teamTotals = kpiMonthTotals(month);
+  const mine = teamTotals.find((r) => Number(r.user_id) === userId);
+  const myPoints = mine ? kpiPointsOf(mine) : 0;
+  const rank = 1 + teamTotals.filter((r) => kpiPointsOf(r) > myPoints).length;
+  const activeUsers = db.prepare('SELECT COUNT(*) AS n FROM users WHERE active = 1').get() as {
+    n: number;
+  };
+
+  const today = localDateString(new Date());
+  const shape = (row: any) => ({
+    id: row.id,
+    workDate: row.work_date,
+    calls: Number(row.calls) || 0,
+    whatsapp: Number(row.whatsapp) || 0,
+    followups: Number(row.followups) || 0,
+    meetings: Number(row.meetings) || 0,
+    closed: Number(row.closed) || 0,
+    note: row.note || '',
+    points: kpiPointsOf(row),
+  });
+
+  res.json({
+    month,
+    userId: user.id,
+    name: user.name,
+    avatarColor: user.avatar_color,
+    points,
+    target,
+    percent,
+    breakdown,
+    weights: KPI_WEIGHTS,
+    daysLogged: logs.length,
+    today: logs.filter((r) => r.work_date === today).map(shape)[0] || null,
+    logs: logs.map(shape),
+    rank,
+    teamSize: Number(activeUsers?.n) || 0,
+  });
+});
+
+// Everyone's month totals (the member leaderboard and the admin target table).
+app.get('/api/kpi/team', (req, res) => {
+  const current = getCurrentUser(req);
+  if (!current) {
+    res.status(401).json({ error: 'Unauthorized' });
+    return;
+  }
+
+  const month = isValidMonth(req.query.month) ? req.query.month : localDateString(new Date()).slice(0, 7);
+  const totals = new Map(kpiMonthTotals(month).map((row) => [Number(row.user_id), row]));
+  const targets = new Map(
+    (
+      db
+        .prepare('SELECT user_id, target_points FROM kpi_targets WHERE month = ?')
+        .all(month) as any[]
+    ).map((row) => [Number(row.user_id), Number(row.target_points) || 0])
+  );
+
+  const users = db
+    .prepare('SELECT id, name, role, avatar_color FROM users WHERE active = 1 ORDER BY name')
+    .all() as any[];
+
+  res.json(
+    users
+      .map((user) => {
+        const row = totals.get(Number(user.id));
+        return {
+          userId: Number(user.id),
+          name: user.name,
+          role: user.role,
+          avatarColor: user.avatar_color,
+          points: row ? kpiPointsOf(row) : 0,
+          target: targets.get(Number(user.id)) || 0,
+          daysLogged: row ? Number(row.days_logged) || 0 : 0,
+          lastLogDate: row?.last_log_date || null,
+        };
+      })
+      .sort((a, b) => b.points - a.points)
+  );
+});
+
+// Save (or overwrite) one day's work update for the signed-in user.
+app.post('/api/kpi/log', (req, res) => {
+  const current = getCurrentUser(req);
+  if (!current) {
+    res.status(401).json({ error: 'Unauthorized' });
+    return;
+  }
+
+  const workDate = isValidDate(req.body?.workDate) ? req.body.workDate : localDateString(new Date());
+  if (workDate > localDateString(new Date())) {
+    res.status(400).json({ error: 'You cannot log work for a future date' });
+    return;
+  }
+  if (workDate.slice(0, 7) < '2024-01') {
+    res.status(400).json({ error: 'That date is too old' });
+    return;
+  }
+
+  const values: number[] = [];
+  for (const field of KPI_FIELDS) {
+    const raw = Number(req.body?.[field] ?? 0);
+    if (!Number.isFinite(raw) || raw < 0 || raw > 100000) {
+      res.status(400).json({ error: `Invalid number for ${field}` });
+      return;
+    }
+    values.push(Math.round(raw));
+  }
+
+  const note = String(req.body?.note || '').slice(0, 1000);
+  if (values.every((v) => v === 0) && !note.trim()) {
+    res.status(400).json({ error: 'Add at least one number or a note' });
+    return;
+  }
+
+  db.prepare(
+    `INSERT INTO kpi_logs (user_id, work_date, calls, whatsapp, followups, meetings, closed, note, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id, work_date) DO UPDATE SET
+       calls = excluded.calls, whatsapp = excluded.whatsapp, followups = excluded.followups,
+       meetings = excluded.meetings, closed = excluded.closed, note = excluded.note,
+       updated_at = excluded.updated_at`
+  ).run(
+    current.id,
+    workDate,
+    values[0],
+    values[1],
+    values[2],
+    values[3],
+    values[4],
+    note,
+    new Date().toISOString()
+  );
+
+  res.json({ success: true, workDate, points: kpiPointsOf({ calls: values[0], whatsapp: values[1], followups: values[2], meetings: values[3], closed: values[4] }) });
+});
+
+// Admin sets a member's monthly KPI target.
+app.put('/api/kpi/target', (req, res) => {
+  const current = getCurrentUser(req);
+  if (!current || current.role !== 'admin') {
+    res.status(403).json({ error: 'Only Admin can set KPI targets' });
+    return;
+  }
+
+  const userId = Number(req.body?.userId);
+  const month = isValidMonth(req.body?.month) ? req.body.month : localDateString(new Date()).slice(0, 7);
+  const target = Number(req.body?.target);
+
+  if (!Number.isInteger(userId) || userId <= 0) {
+    res.status(400).json({ error: 'Pick a team member' });
+    return;
+  }
+  if (!Number.isFinite(target) || target < 0 || target > 100000) {
+    res.status(400).json({ error: 'Target must be between 0 and 100000' });
+    return;
+  }
+
+  const user = db.prepare('SELECT id FROM users WHERE id = ? AND active = 1').get(userId);
+  if (!user) {
+    res.status(404).json({ error: 'User not found' });
+    return;
+  }
+
+  db.prepare(
+    `INSERT INTO kpi_targets (user_id, month, target_points, updated_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(user_id, month) DO UPDATE SET
+       target_points = excluded.target_points, updated_at = excluded.updated_at`
+  ).run(userId, month, Math.round(target), new Date().toISOString());
+
+  res.json({ success: true, userId, month, target: Math.round(target) });
+});
+
 // JSON error responses (a raw HTML error page would break resp.json() clients).
 // biome-ignore lint/suspicious/noExplicitAny -- express error-middleware signature
 app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {

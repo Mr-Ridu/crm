@@ -15,6 +15,7 @@ import {
   Moon,
   Send,
   MapPin,
+  Target,
 } from 'lucide-react';
 import type {
   User,
@@ -35,6 +36,7 @@ import { Button, IconButton, Badge, Avatar } from './components/ui.tsx';
 import { InstallAppButton } from './components/InstallAppButton.tsx';
 import { MyNotificationsView } from './components/MyNotificationsView.tsx';
 import { DistrictsView } from './components/DistrictsView.tsx';
+import { KpiView } from './components/KpiView.tsx';
 import {
   playNotificationChime,
   triggerBrowserPushNotification,
@@ -43,7 +45,15 @@ import {
 import { getInitialTheme, applyTheme, type ThemeMode } from './utils/theme.ts';
 import { authHeaders, getToken, setToken, clearToken, apiFetch } from './utils/api.ts';
 
-type NavTab = 'leads' | 'lots' | 'districts' | 'reminders' | 'alerts' | 'team' | 'settings';
+type NavTab =
+  | 'leads'
+  | 'lots'
+  | 'districts'
+  | 'reminders'
+  | 'alerts'
+  | 'kpi'
+  | 'team'
+  | 'settings';
 
 export function App() {
   const [users, setUsers] = useState<User[]>([]);
@@ -395,14 +405,15 @@ export function App() {
         ) : undefined,
     },
     { id: 'alerts', label: 'My Alerts', icon: <Send className="w-4 h-4" /> },
+    { id: 'kpi', label: 'KPI', icon: <Target className="w-4 h-4" /> },
     { id: 'team', label: 'Team', icon: <Users className="w-4 h-4" /> },
     { id: 'settings', label: 'Settings', icon: <Settings className="w-4 h-4" /> },
   ];
 
-  // Team & Settings are admin-only. My Alerts belongs to everyone.
-  const workspaceNav = navItems.slice(0, 5);
-  const manageNav = isAdmin ? navItems.slice(5) : [];
-  const mobileNav = isAdmin ? navItems : navItems.slice(0, 5);
+  // Team & Settings are admin-only. KPI, My Alerts and Lead tracking belong to everyone.
+  const workspaceNav = navItems.slice(0, 6);
+  const manageNav = isAdmin ? navItems.slice(6) : [];
+  const mobileNav = isAdmin ? navItems : navItems.slice(0, 6);
 
   const pageTitles: Record<NavTab, { title: string; sub: string }> = {
     leads: { title: 'Leads', sub: `${totalLotLeads} records in workspace` },
@@ -413,6 +424,7 @@ export function App() {
       sub: `${pendingReminders.length} pending · ${dueOrOverdueReminders.length} due soon`,
     },
     alerts: { title: 'My Alerts', sub: 'Your own Telegram & email sender' },
+    kpi: { title: 'KPI', sub: 'Daily work updates · points & monthly target' },
     team: { title: 'Team & Analytics', sub: `${users.length} accounts` },
     settings: { title: 'Settings', sub: 'Notifications, calendar & workspace' },
   };
@@ -793,6 +805,8 @@ export function App() {
           )}
 
           {activeTab === 'alerts' && <MyNotificationsView currentUser={currentUser} />}
+
+          {activeTab === 'kpi' && <KpiView users={users} currentUser={currentUser} />}
 
           {activeTab === 'team' && isAdmin && (
             <TeamAndAnalyticsView
