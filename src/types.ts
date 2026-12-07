@@ -61,6 +61,8 @@ export interface DistrictCampaign {
   key: string;
   label: string;
   leadCount: number;
+  /** true when an admin created it by hand, so it can be deleted again */
+  manual?: boolean;
 }
 
 export interface DistrictBoard {

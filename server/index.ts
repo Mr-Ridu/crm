@@ -897,13 +897,19 @@ app.get('/api/districts/campaigns', (req, res) => {
 
   // Hand-made campaigns show up even before their first lead is uploaded.
   const manual = db.prepare('SELECT key, label FROM campaigns').all() as any[];
+  const manualKeys = new Set<string>();
   for (const row of manual) {
+    manualKeys.add(row.key);
     const existing = found.get(row.key);
     if (existing) existing.label = row.label;
     else found.set(row.key, { key: row.key, label: row.label, leadCount: 0 });
   }
 
-  res.json([...found.values()].sort((a, b) => b.leadCount - a.leadCount));
+  res.json(
+    [...found.values()]
+      .map((c) => ({ ...c, manual: manualKeys.has(c.key) }))
+      .sort((a, b) => b.leadCount - a.leadCount)
+  );
 });
 
 // Create an empty niche campaign so districts can be allocated before upload.
@@ -938,7 +944,37 @@ app.post('/api/districts/campaigns', (req, res) => {
     label,
     new Date().toISOString()
   );
-  res.json({ key, label, leadCount: 0 });
+  res.json({ key, label, leadCount: 0, manual: true });
+});
+
+// Remove a hand-made niche campaign (a typo, say) with its district allocations.
+app.delete('/api/districts/campaigns/:key', (req, res) => {
+  const current = getCurrentUser(req);
+  if (!current || current.role !== 'admin') {
+    res.status(403).json({ error: 'Only Admin can delete a niche campaign' });
+    return;
+  }
+
+  const key = String(req.params.key || '');
+  const manual = db.prepare('SELECT label FROM campaigns WHERE key = ?').get(key);
+  if (!manual) {
+    res.status(404).json({ error: 'Only hand-made niche campaigns can be deleted' });
+    return;
+  }
+
+  const leadCount = campaignLeadRows(getAccessibleLotIds(current)).filter(
+    (row) => campaignKey(row.niche) === key
+  ).length;
+  if (leadCount > 0) {
+    res.status(409).json({
+      error: `This niche already has ${leadCount} lead(s) — move them to another niche first`,
+    });
+    return;
+  }
+
+  db.prepare('DELETE FROM district_allocations WHERE campaign = ?').run(key);
+  db.prepare('DELETE FROM campaigns WHERE key = ?').run(key);
+  res.json({ success: true });
 });
 
 app.get('/api/districts', (req, res) => {

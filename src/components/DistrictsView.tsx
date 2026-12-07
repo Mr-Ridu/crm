@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, ChevronRight, MapPin, Plus, Search, Users } from 'lucide-react';
+import { CheckCircle2, ChevronRight, MapPin, Plus, Search, Trash2, Users } from 'lucide-react';
 import type { DistrictBoard, DistrictCampaign, User } from '../types.ts';
 import {
   Avatar,
@@ -73,6 +73,7 @@ export const DistrictsView: React.FC<{
   const [nicheName, setNicheName] = useState('');
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
+  const [deletingKey, setDeletingKey] = useState('');
 
   const loadCampaigns = useCallback(async () => {
     const resp = await apiFetch('/api/districts/campaigns');
@@ -173,6 +174,29 @@ export const DistrictsView: React.FC<{
     setNicheName('');
     setShowNewNiche(false);
   };
+
+  const deleteCampaign = async (key: string, label: string) => {
+    if (
+      !window.confirm(
+        `Delete the niche campaign "${label}"? Its district allocations will be cleared too.`
+      )
+    )
+      return;
+    setDeletingKey(key);
+    setCreateError('');
+    const resp = await apiFetch(`/api/districts/campaigns/${encodeURIComponent(key)}`, {
+      method: 'DELETE',
+    });
+    const data = await resp.json().catch(() => ({}));
+    setDeletingKey('');
+    if (!resp.ok) {
+      setCreateError(data.error || 'Could not delete the niche campaign.');
+      return;
+    }
+    await loadCampaigns();
+  };
+
+  const manualCampaigns = campaigns.filter((c) => c.manual);
 
   const openRow = useMemo(() => {
     if (!board || openDistrict === null) return null;
@@ -463,6 +487,39 @@ export const DistrictsView: React.FC<{
             </Button>
           </div>
         </form>
+
+        <div className="mt-4 border-t border-line pt-3">
+          <p className="text-[12px] font-semibold text-ink mb-2">Hand-made niches</p>
+          {manualCampaigns.length === 0 ? (
+            <p className="text-[12px] text-muted">
+              None yet. Campaigns that came from uploaded leads can't be deleted here.
+            </p>
+          ) : (
+            <ul className="space-y-1.5">
+              {manualCampaigns.map((c) => (
+                <li
+                  key={c.key}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-line px-2.5 py-1.5"
+                >
+                  <span className="min-w-0 truncate text-[12px] text-ink">
+                    {c.label}
+                    <span className="tnum text-[11px] text-faint"> · {c.leadCount} leads</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => deleteCampaign(c.key, c.label)}
+                    disabled={deletingKey === c.key}
+                    aria-label={`Delete niche ${c.label}`}
+                    title="Delete this niche"
+                    className="shrink-0 rounded-md p-1.5 text-faint transition-colors hover:bg-danger-soft hover:text-danger-text disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       </Modal>
 
       {/* District panel: owner + leads that are done / left */}
