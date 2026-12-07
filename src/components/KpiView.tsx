@@ -182,7 +182,11 @@ export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users,
       <PageHeader
         eyebrow="Performance"
         title="KPI"
-        description="Fill your daily work update and the score is calculated for you — five metrics, 100 points, monthly targets already fixed."
+        description={
+          isAdmin
+            ? 'Set each member’s KPI sheet and follow their score. Members see only their own KPI and their own daily updates.'
+            : 'Your KPI sheet is set by the admin. Fill your daily work update and the score is calculated for you.'
+        }
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {isAdmin && (
@@ -239,7 +243,7 @@ export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users,
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                {summary.teamSize > 1 && (
+                {isAdmin && summary.teamSize > 1 && (
                   <Badge tone="info">
                     Rank {summary.rank} of {summary.teamSize}
                   </Badge>
@@ -339,8 +343,10 @@ export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users,
               </table>
             </div>
             <p className="border-t border-line px-4 py-2 text-[12px] text-muted">
-              Earned = weight × (achieved ÷ monthly target), each metric capped at its full weight.
-              Monthly targets assume {summary.workingDays} working days.
+              Earned = points × (achieved ÷ monthly target), each metric capped at its full points.
+              {isAdmin
+                ? ` Monthly targets assume ${summary.workingDays} working days.`
+                : ' Metrics, targets and points are set for you by the admin.'}
             </p>
           </Card>
 
