@@ -39,10 +39,13 @@ export interface Lot {
 
 // ---- KPI (fixed 100-point sheet; members log daily work that feeds it) ----
 export type KpiMetricKey = 'outreach' | 'followup' | 'demos' | 'closes' | 'report';
+export type KpiField = 'outreach' | 'followup' | 'replies' | 'demos' | 'closes' | 'lead_sheet';
 
 export interface KpiMetric {
-  key: KpiMetricKey;
+  id: number;
   label: string;
+  /** which daily-update counter feeds this metric */
+  field: KpiField;
   dailyTarget: string;
   monthlyTarget: number;
   weight: number;
@@ -73,6 +76,8 @@ export interface KpiSummary {
   maxScore: number;
   workingDays: number;
   metrics: KpiMetric[];
+  /** counters this member's own sheet uses — drives the daily form */
+  usedFields: KpiField[];
   daysReported: number;
   today: KpiUpdate | null;
   updates: KpiUpdate[];
@@ -86,6 +91,7 @@ export interface KpiTeamRow {
   role: Role;
   avatarColor: string;
   score: number;
+  maxScore: number;
   daysReported: number;
   lastLogDate: string | null;
 }

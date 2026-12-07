@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, Pencil, Save, Target } from 'lucide-react';
-import type { KpiSummary, KpiTeamRow, KpiUpdate, User } from '../types.ts';
+import { CheckCircle2, Pencil, Save, SlidersHorizontal, Target } from 'lucide-react';
+import type { KpiField, KpiSummary, KpiTeamRow, KpiUpdate, User } from '../types.ts';
+import { KpiSheetEditor } from './KpiSheetEditor.tsx';
 import {
   Avatar,
   Badge,
@@ -102,6 +103,7 @@ export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users,
   const [form, setForm] = useState<FormState>(emptyForm());
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
+  const [sheetUserId, setSheetUserId] = useState<number | null>(null);
 
   const canEdit = viewingId === null || viewingId === currentUser.id;
 
@@ -163,7 +165,9 @@ export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users,
       setFormError(data.error || 'Could not save your update.');
       return;
     }
-    setNotice(`Saved ${data.workDate}. This month’s score is now ${data.score} / 100.`);
+    setNotice(
+      `Saved ${data.workDate}. This month’s score is now ${data.score} / ${data.maxScore}.`
+    );
     await Promise.all([loadSummary(), loadTeam()]);
   };
 
@@ -240,7 +244,15 @@ export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users,
                     Rank {summary.rank} of {summary.teamSize}
                   </Badge>
                 )}
-                <Badge tone={summary.score >= 100 ? 'success' : summary.score >= 60 ? 'info' : 'warning'}>
+                <Badge
+                  tone={
+                    summary.score >= summary.maxScore
+                      ? 'success'
+                      : summary.score >= summary.maxScore * 0.6
+                        ? 'info'
+                        : 'warning'
+                  }
+                >
                   Score {summary.score} / {summary.maxScore}
                 </Badge>
               </div>
@@ -251,12 +263,12 @@ export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users,
               <Stat label="Days reported" value={summary.daysReported} />
               <Stat
                 label="Deals closed"
-                value={summary.metrics.find((m) => m.key === 'closes')?.achieved ?? 0}
+                value={summary.metrics.find((m) => m.field === 'closes')?.achieved ?? 0}
                 tone="success"
               />
               <Stat
                 label="Demos done"
-                value={summary.metrics.find((m) => m.key === 'demos')?.achieved ?? 0}
+                value={summary.metrics.find((m) => m.field === 'demos')?.achieved ?? 0}
               />
             </div>
 
@@ -264,7 +276,9 @@ export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users,
               <div className="h-2 w-full overflow-hidden rounded-full bg-canvas">
                 <div
                   className="h-full rounded-full bg-brand transition-[width] duration-500"
-                  style={{ width: `${Math.min(summary.score, 100)}%` }}
+                  style={{
+                    width: `${summary.maxScore > 0 ? Math.min((summary.score / summary.maxScore) * 100, 100) : 0}%`,
+                  }}
                 />
               </div>
             </div>
@@ -291,7 +305,7 @@ export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users,
                 </thead>
                 <tbody>
                   {summary.metrics.map((metric, index) => (
-                    <tr key={metric.key} className="border-b border-line last:border-0">
+                    <tr key={metric.id} className="border-b border-line last:border-0">
                       <td className="px-4 py-2.5">
                         <span className="tnum mr-1.5 text-[11px] text-faint">{index + 1}. </span>
                         <span className="text-ink">{metric.label}</span>
@@ -299,7 +313,7 @@ export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users,
                       <td className="whitespace-nowrap px-2 py-2.5 text-muted">{metric.dailyTarget}</td>
                       <td className="tnum whitespace-nowrap px-2 py-2.5 text-muted">
                         {metric.monthlyTarget}
-                        {metric.key === 'report' ? ' days' : ''}
+                        {metric.field === 'lead_sheet' ? ' days' : ''}
                       </td>
                       <td className="tnum whitespace-nowrap px-2 py-2.5 text-muted">{metric.weight}</td>
                       <td className="tnum whitespace-nowrap px-2 py-2.5">
@@ -358,7 +372,9 @@ export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users,
                       className="h-9 w-full text-[13px]"
                     />
                   </div>
-                  {NUMBER_FIELDS.map((field) => (
+                  {NUMBER_FIELDS.filter((field) =>
+                    summary.usedFields.includes(field.key as KpiField)
+                  ).map((field) => (
                     <div key={String(field.key)}>
                       <label
                         htmlFor={`kpi-${String(field.key)}`}
@@ -382,6 +398,7 @@ export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users,
                 </div>
 
                 <div className="grid gap-2 sm:grid-cols-2">
+                  {summary.usedFields.includes('closes') && (
                   <div>
                     <label htmlFor="kpi-closes-detail" className="mb-1 block text-[12px] font-semibold text-ink">
                       Client name &amp; package value
@@ -394,6 +411,7 @@ export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users,
                       className="h-9 w-full text-[13px]"
                     />
                   </div>
+                  )}
                   <div>
                     <label htmlFor="kpi-note" className="mb-1 block text-[12px] font-semibold text-ink">
                       Special note / tomorrow’s follow-up
@@ -409,20 +427,22 @@ export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users,
                   </div>
                 </div>
 
-                <label className="flex cursor-pointer items-center gap-2 text-[13px] text-ink">
-                  <input
-                    type="checkbox"
-                    checked={form.leadSheet}
-                    onChange={(e) => updateField('leadSheet', e.target.checked)}
-                    className="h-4 w-4 cursor-pointer accent-[var(--brand,#4f46e5)]"
-                  />
-                  Lead sheet / call report updated today
-                  <span className="text-[11px] text-faint">(10-point quality metric — 26 days a month)</span>
-                </label>
+                {summary.usedFields.includes('lead_sheet') && (
+                  <label className="flex cursor-pointer items-center gap-2 text-[13px] text-ink">
+                    <input
+                      type="checkbox"
+                      checked={form.leadSheet}
+                      onChange={(e) => updateField('leadSheet', e.target.checked)}
+                      className="h-4 w-4 cursor-pointer accent-[var(--brand,#4f46e5)]"
+                    />
+                    Lead sheet / call report updated today
+                    <span className="text-[11px] text-faint">(counts as a reported day)</span>
+                  </label>
+                )}
 
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-[12px] text-muted">
-                    Only outreach, follow-up, demos, closings and the lead-sheet tick count toward the score.
+                    Only the metrics on this member’s sheet count toward the score.
                   </p>
                   <div className="flex items-center gap-2">
                     <Button
@@ -528,26 +548,53 @@ export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users,
                       </div>
                       <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-canvas">
                         <div
-                          className={`h-full rounded-full ${row.score >= 100 ? 'bg-success-text' : 'bg-brand'}`}
-                          style={{ width: `${Math.min(row.score, 100)}%` }}
+                          className={`h-full rounded-full ${row.score >= row.maxScore ? 'bg-success-text' : 'bg-brand'}`}
+                          style={{
+                            width: `${row.maxScore > 0 ? Math.min((row.score / row.maxScore) * 100, 100) : 0}%`,
+                          }}
                         />
                       </div>
                       <p className="mt-0.5 tnum text-[11px] text-muted">
-                        {row.score} / 100 · {row.daysReported} day{row.daysReported === 1 ? '' : 's'} updated
+                        {row.score} / {row.maxScore} · {row.daysReported} day
+                        {row.daysReported === 1 ? '' : 's'} updated
                         {row.lastLogDate ? ` · last ${row.lastLogDate}` : ''}
                       </p>
                     </div>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => setViewingId(row.userId === currentUser.id ? null : row.userId)}
-                    >
-                      View
-                    </Button>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setSheetUserId(row.userId)}
+                        aria-label={`Edit KPI sheet for ${row.name}`}
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5" /> Sheet
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => setViewingId(row.userId === currentUser.id ? null : row.userId)}
+                      >
+                        View
+                      </Button>
+                    </div>
                   </div>
                 ))}
               </div>
             </Card>
+          )}
+
+          {isAdmin && (
+            <KpiSheetEditor
+              open={sheetUserId !== null}
+              userId={sheetUserId}
+              userName={team.find((row) => row.userId === sheetUserId)?.name || ''}
+              month={month}
+              onClose={() => setSheetUserId(null)}
+              onSaved={() => {
+                loadSummary();
+                loadTeam();
+              }}
+            />
           )}
         </>
       ) : null}

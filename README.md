@@ -10,7 +10,7 @@ A team lead & lot management web app for local-business outreach. Admins upload 
 - **Lead workspace** — column selector, filters (color tag, status, city, niche, source, handled-by, rating), color-coded statuses, and an append-only comment timeline per lead.
 - **1-click outreach** — call, WhatsApp with templates (normalized numbers, `wa.me` links), email, messenger, and customized message per lead.
 - **Reminders** — in-app alerts with sound, Google Calendar deep-links, `.ics` download, Telegram bot push, and email reminders (SMTP/Resend/SendGrid via Settings).
-- **KPI tracking** — a fixed 100-point score sheet (outbound calls 20, follow-up calls 15, demos 25, sales closing 30, call report & quality 10); members submit a daily work update and the score, per-metric progress and month history are calculated automatically, with a team score table for the admin.
+- **KPI tracking** — every member has their **own** score sheet (metrics, daily/monthly targets and points, e.g. the standard 100-point plan: outbound calls 20, follow-up calls 15, demos 25, closing 30, report quality 10); they submit a daily work update and the score, per-metric progress and month history are calculated automatically, with a per-member sheet editor and team score table for the admin.
 - **Team analytics** — per-member stats: leads contacted, comments, meetings booked; **lots** management with per-member access toggles.
 - **Fully responsive** — mobile-optimized tables, bottom-sheet style modals, touch-friendly targets.
 

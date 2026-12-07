@@ -148,6 +148,20 @@ export function initDatabase() {
 
     CREATE INDEX IF NOT EXISTS idx_kpi_updates_month ON kpi_updates(work_date);
 
+    -- Each member has their own KPI sheet: rows here define that person's metrics.
+    CREATE TABLE IF NOT EXISTS kpi_metrics (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      position INTEGER NOT NULL DEFAULT 0,
+      label TEXT NOT NULL,
+      field TEXT NOT NULL,
+      daily_target TEXT NOT NULL DEFAULT '—',
+      monthly_target INTEGER NOT NULL DEFAULT 1,
+      weight INTEGER NOT NULL DEFAULT 10
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_kpi_metrics_user ON kpi_metrics(user_id);
+
     -- Niche campaigns created by hand (before their leads are uploaded), so the
     -- districts can be divided up front. Campaigns with leads are derived from
     -- leads.niche and do not need a row here.
