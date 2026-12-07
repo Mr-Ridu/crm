@@ -37,24 +37,31 @@ export interface Lot {
   columns?: LotColumn[];
 }
 
-// ---- KPI (a member logs daily work, points are computed server-side) ----
-export interface KpiCountPoints {
-  count: number;
-  points: number;
+// ---- KPI (fixed 100-point sheet; members log daily work that feeds it) ----
+export type KpiMetricKey = 'outreach' | 'followup' | 'demos' | 'closes' | 'report';
+
+export interface KpiMetric {
+  key: KpiMetricKey;
+  label: string;
+  dailyTarget: string;
+  monthlyTarget: number;
+  weight: number;
+  achieved: number;
+  percent: number;
+  earned: number;
 }
 
-export type KpiField = 'calls' | 'whatsapp' | 'followups' | 'meetings' | 'closed';
-
-export interface KpiLog {
+export interface KpiUpdate {
   id: number;
   workDate: string;
-  calls: number;
-  whatsapp: number;
-  followups: number;
-  meetings: number;
-  closed: number;
+  outreach: number;
+  followup: number;
+  replies: number;
+  demos: number;
+  closes: number;
+  closesDetail: string;
+  leadSheet: boolean;
   note: string;
-  points: number;
 }
 
 export interface KpiSummary {
@@ -62,14 +69,13 @@ export interface KpiSummary {
   userId: number;
   name: string;
   avatarColor: string;
-  points: number;
-  target: number;
-  percent: number;
-  breakdown: Record<KpiField, KpiCountPoints>;
-  weights: Record<KpiField, number>;
-  daysLogged: number;
-  today: KpiLog | null;
-  logs: KpiLog[];
+  score: number;
+  maxScore: number;
+  workingDays: number;
+  metrics: KpiMetric[];
+  daysReported: number;
+  today: KpiUpdate | null;
+  updates: KpiUpdate[];
   rank: number;
   teamSize: number;
 }
@@ -79,9 +85,8 @@ export interface KpiTeamRow {
   name: string;
   role: Role;
   avatarColor: string;
-  points: number;
-  target: number;
-  daysLogged: number;
+  score: number;
+  daysReported: number;
   lastLogDate: string | null;
 }
 

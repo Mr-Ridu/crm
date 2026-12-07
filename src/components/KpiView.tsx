@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, Pencil, Save, Target, TrendingUp } from 'lucide-react';
-import type { KpiField, KpiLog, KpiSummary, KpiTeamRow, User } from '../types.ts';
+import { CheckCircle2, Pencil, Save, Target } from 'lucide-react';
+import type { KpiSummary, KpiTeamRow, KpiUpdate, User } from '../types.ts';
 import {
   Avatar,
   Badge,
@@ -17,15 +17,17 @@ import {
 } from './ui.tsx';
 import { apiFetch } from '../utils/api.ts';
 
-const FIELDS: { key: KpiField; label: string; hint: string }[] = [
-  { key: 'calls', label: 'Calls', hint: '1 point each' },
-  { key: 'whatsapp', label: 'WhatsApp', hint: '1 point each' },
-  { key: 'followups', label: 'Follow-ups', hint: '2 points each' },
-  { key: 'meetings', label: 'Meetings', hint: '3 points each' },
-  { key: 'closed', label: 'Leads closed', hint: '5 points each' },
-];
-
-type FormState = Record<KpiField, string> & { note: string; workDate: string };
+type FormState = {
+  workDate: string;
+  outreach: string;
+  followup: string;
+  replies: string;
+  demos: string;
+  closes: string;
+  closesDetail: string;
+  note: string;
+  leadSheet: boolean;
+};
 
 function localDateString(d = new Date()): string {
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -35,39 +37,56 @@ function localDateString(d = new Date()): string {
 const today = () => localDateString();
 const thisMonth = () => localDateString().slice(0, 7);
 
-function emptyForm(workDate = today()): FormState {
+function emptyForm(): FormState {
   return {
-    workDate,
-    calls: '',
-    whatsapp: '',
-    followups: '',
-    meetings: '',
-    closed: '',
+    workDate: today(),
+    outreach: '',
+    followup: '',
+    replies: '',
+    demos: '',
+    closes: '',
+    closesDetail: '',
     note: '',
+    leadSheet: true,
   };
 }
 
-function formFromLog(log: KpiLog): FormState {
+function formFromUpdate(update: KpiUpdate): FormState {
   return {
-    workDate: log.workDate,
-    calls: String(log.calls),
-    whatsapp: String(log.whatsapp),
-    followups: String(log.followups),
-    meetings: String(log.meetings),
-    closed: String(log.closed),
-    note: log.note,
+    workDate: update.workDate,
+    outreach: String(update.outreach),
+    followup: String(update.followup),
+    replies: String(update.replies),
+    demos: String(update.demos),
+    closes: String(update.closes),
+    closesDetail: update.closesDetail,
+    note: update.note,
+    leadSheet: update.leadSheet,
   };
 }
 
 function formatDay(iso: string): string {
-  const d = new Date(`${iso}T00:00:00`);
-  return d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+  return new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  });
 }
 
 function monthLabel(month: string): string {
-  const d = new Date(`${month}-01T00:00:00`);
-  return d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  return new Date(`${month}-01T00:00:00`).toLocaleDateString(undefined, {
+    month: 'long',
+    year: 'numeric',
+  });
 }
+
+const NUMBER_FIELDS: { key: keyof FormState; label: string; hint: string; scored: boolean }[] = [
+  { key: 'outreach', label: 'New outreach messages', hint: 'FB / Insta / LinkedIn / WhatsApp', scored: true },
+  { key: 'followup', label: 'Follow-up messages', hint: 'Second touch on interested centres', scored: true },
+  { key: 'replies', label: 'Positive replies', hint: 'Deal is being discussed', scored: false },
+  { key: 'demos', label: 'Offer / demo presented', hint: 'Software demo or meeting confirmed', scored: true },
+  { key: 'closes', label: 'Sales closed today', hint: 'DiagnosticPro deals signed', scored: true },
+];
 
 export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users, currentUser }) => {
   const isAdmin = currentUser.role === 'admin';
@@ -84,9 +103,6 @@ export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users,
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
 
-  const [targetDraft, setTargetDraft] = useState<Record<number, string>>({});
-  const [savingTarget, setSavingTarget] = useState<number | null>(null);
-
   const canEdit = viewingId === null || viewingId === currentUser.id;
 
   const loadSummary = useCallback(async () => {
@@ -102,17 +118,13 @@ export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users,
     setError('');
     const data: KpiSummary = await resp.json();
     setSummary(data);
-    setForm(data.today ? formFromLog(data.today) : emptyForm());
+    setForm(data.today ? formFromUpdate(data.today) : emptyForm());
   }, [month, viewingId]);
 
   const loadTeam = useCallback(async () => {
     const resp = await apiFetch(`/api/kpi/team?month=${encodeURIComponent(month)}`);
     if (!resp.ok) return;
-    const rows: KpiTeamRow[] = await resp.json();
-    setTeam(rows);
-    setTargetDraft(
-      Object.fromEntries(rows.map((r) => [r.userId, r.target ? String(r.target) : '']))
-    );
+    setTeam(await resp.json());
   }, [month]);
 
   useEffect(() => {
@@ -120,9 +132,9 @@ export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users,
     Promise.all([loadSummary(), loadTeam()]).finally(() => setLoading(false));
   }, [loadSummary, loadTeam]);
 
-  const monthOptions = useMemo(() => monthLabel(month), [month]);
+  const prettyMonth = useMemo(() => monthLabel(month), [month]);
 
-  const updateField = (key: keyof FormState, value: string) =>
+  const updateField = <K extends keyof FormState>(key: K, value: FormState[K]) =>
     setForm((prev) => ({ ...prev, [key]: value }));
 
   const saveWork = async (e: React.FormEvent) => {
@@ -130,19 +142,20 @@ export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users,
     setSaving(true);
     setFormError('');
     setNotice('');
-    const payload = {
-      workDate: form.workDate || today(),
-      calls: Number(form.calls || 0),
-      whatsapp: Number(form.whatsapp || 0),
-      followups: Number(form.followups || 0),
-      meetings: Number(form.meetings || 0),
-      closed: Number(form.closed || 0),
-      note: form.note,
-    };
-    const resp = await apiFetch('/api/kpi/log', {
+    const resp = await apiFetch('/api/kpi/update', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        workDate: form.workDate || today(),
+        outreach: Number(form.outreach || 0),
+        followup: Number(form.followup || 0),
+        replies: Number(form.replies || 0),
+        demos: Number(form.demos || 0),
+        closes: Number(form.closes || 0),
+        closesDetail: form.closesDetail,
+        leadSheet: form.leadSheet,
+        note: form.note,
+      }),
     });
     const data = await resp.json().catch(() => ({}));
     setSaving(false);
@@ -150,44 +163,22 @@ export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users,
       setFormError(data.error || 'Could not save your update.');
       return;
     }
-    setNotice(`Saved ${payload.workDate} — ${data.points} points.`);
+    setNotice(`Saved ${data.workDate}. This month’s score is now ${data.score} / 100.`);
     await Promise.all([loadSummary(), loadTeam()]);
   };
 
-  const saveTarget = async (userId: number) => {
-    const raw = targetDraft[userId];
-    setSavingTarget(userId);
-    setError('');
-    setNotice('');
-    const resp = await apiFetch('/api/kpi/target', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId, month, target: Number(raw === '' ? 0 : raw) }),
-    });
-    const data = await resp.json().catch(() => ({}));
-    setSavingTarget(null);
-    if (!resp.ok) {
-      setError(data.error || 'Could not save the KPI target.');
-      return;
-    }
-    setNotice(`Target updated for ${team.find((r) => r.userId === userId)?.name || 'member'}.`);
-    await Promise.all([loadSummary(), loadTeam()]);
-  };
-
-  const editLog = (log: KpiLog) => {
-    setForm(formFromLog(log));
+  const editUpdate = (update: KpiUpdate) => {
+    setForm(formFromUpdate(update));
     setNotice('');
     setFormError('');
   };
-
-  const weightHint = summary?.weights;
 
   return (
     <div className="space-y-3">
       <PageHeader
         eyebrow="Performance"
         title="KPI"
-        description="Type in what you did today — points are calculated for you. Admin sets the monthly target for each member."
+        description="Fill your daily work update and the score is calculated for you — five metrics, 100 points, monthly targets already fixed."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {isAdmin && (
@@ -212,7 +203,7 @@ export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users,
               value={month}
               onChange={(e) => setMonth(e.target.value || thisMonth())}
               aria-label="KPI month"
-              className="h-9 text-[13px] w-[150px]"
+              className="h-9 w-[150px] text-[13px]"
             />
           </div>
         }
@@ -231,15 +222,15 @@ export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users,
         <Card className="p-6 text-[13px] text-muted">Loading KPI…</Card>
       ) : summary ? (
         <>
-          {/* -------- This month at a glance -------- */}
+          {/* ---- Score card ---- */}
           <Card className="p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex min-w-0 items-center gap-2.5">
                 <Avatar name={summary.name} color={summary.avatarColor} size="sm" />
                 <div className="min-w-0">
-                  <p className="text-[14px] font-semibold text-ink truncate">{summary.name}</p>
+                  <p className="truncate text-[14px] font-semibold text-ink">{summary.name}</p>
                   <p className="text-[12px] text-muted">
-                    {monthOptions} · {summary.daysLogged} day{summary.daysLogged === 1 ? '' : 's'} logged
+                    {prettyMonth} · {summary.daysReported} day{summary.daysReported === 1 ? '' : 's'} updated
                   </p>
                 </div>
               </div>
@@ -249,27 +240,23 @@ export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users,
                     Rank {summary.rank} of {summary.teamSize}
                   </Badge>
                 )}
-                {summary.target > 0 ? (
-                  <Badge tone={summary.percent >= 100 ? 'success' : summary.percent >= 60 ? 'info' : 'warning'}>
-                    {summary.percent}% of target
-                  </Badge>
-                ) : (
-                  <Badge tone="neutral">No target set</Badge>
-                )}
+                <Badge tone={summary.score >= 100 ? 'success' : summary.score >= 60 ? 'info' : 'warning'}>
+                  Score {summary.score} / {summary.maxScore}
+                </Badge>
               </div>
             </div>
 
-            <div className="mt-3 grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-              <Stat label="KPI points" value={summary.points} tone="brand" />
-              <Stat label="Monthly target" value={summary.target || '—'} />
+            <div className="mt-3 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+              <Stat label="Score" value={`${summary.score} / ${summary.maxScore}`} tone="brand" />
+              <Stat label="Days reported" value={summary.daysReported} />
               <Stat
-                label="Remaining"
-                value={summary.target > 0 ? Math.max(summary.target - summary.points, 0) : '—'}
-                tone="warning"
+                label="Deals closed"
+                value={summary.metrics.find((m) => m.key === 'closes')?.achieved ?? 0}
+                tone="success"
               />
               <Stat
-                label="Per day needed"
-                value={summary.target > 0 ? Math.ceil(Math.max(summary.target - summary.points, 0) / daysLeft()) : '—'}
+                label="Demos done"
+                value={summary.metrics.find((m) => m.key === 'demos')?.achieved ?? 0}
               />
             </div>
 
@@ -277,33 +264,73 @@ export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users,
               <div className="h-2 w-full overflow-hidden rounded-full bg-canvas">
                 <div
                   className="h-full rounded-full bg-brand transition-[width] duration-500"
-                  style={{ width: `${Math.min(summary.target > 0 ? summary.percent : 0, 100)}%` }}
+                  style={{ width: `${Math.min(summary.score, 100)}%` }}
                 />
               </div>
-              <p className="mt-1.5 text-[12px] text-muted">
-                {summary.target > 0
-                  ? `${summary.points} of ${summary.target} points · ${Math.max(summary.target - summary.points, 0)} left`
-                  : 'Ask an admin to set your monthly target.'}
-              </p>
-            </div>
-
-            <div className="mt-3 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
-              {FIELDS.map((field) => {
-                const cell = summary.breakdown[field.key];
-                return (
-                  <div key={field.key} className="rounded-lg border border-line px-2.5 py-2">
-                    <p className="text-[11px] uppercase tracking-[0.06em] text-faint">{field.label}</p>
-                    <p className="tnum text-[15px] font-semibold text-ink">{cell?.count ?? 0}</p>
-                    <p className="text-[11px] text-muted">
-                      {cell?.points ?? 0} pts{weightHint ? ` · ${weightHint[field.key]}×` : ''}
-                    </p>
-                  </div>
-                );
-              })}
             </div>
           </Card>
 
-          {/* -------- Daily work update -------- */}
+          {/* ---- The 5-metric sheet ---- */}
+          <Card className="p-0">
+            <div className="border-b border-line px-4 py-3">
+              <SectionTitle right={<span className="text-[12px] text-muted">{prettyMonth}</span>}>
+                KPI score sheet
+              </SectionTitle>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[620px] text-[13px]">
+                <thead>
+                  <tr className="border-b border-line text-left text-[11px] uppercase tracking-[0.06em] text-faint">
+                    <th className="px-4 py-2 font-semibold">Metric</th>
+                    <th className="px-2 py-2 font-semibold whitespace-nowrap">Daily target</th>
+                    <th className="px-2 py-2 font-semibold whitespace-nowrap">Monthly target</th>
+                    <th className="px-2 py-2 font-semibold whitespace-nowrap">Weight</th>
+                    <th className="px-2 py-2 font-semibold whitespace-nowrap">Achieved</th>
+                    <th className="px-4 py-2 text-right font-semibold whitespace-nowrap">Earned</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {summary.metrics.map((metric, index) => (
+                    <tr key={metric.key} className="border-b border-line last:border-0">
+                      <td className="px-4 py-2.5">
+                        <span className="tnum mr-1.5 text-[11px] text-faint">{index + 1}. </span>
+                        <span className="text-ink">{metric.label}</span>
+                      </td>
+                      <td className="whitespace-nowrap px-2 py-2.5 text-muted">{metric.dailyTarget}</td>
+                      <td className="tnum whitespace-nowrap px-2 py-2.5 text-muted">
+                        {metric.monthlyTarget}
+                        {metric.key === 'report' ? ' days' : ''}
+                      </td>
+                      <td className="tnum whitespace-nowrap px-2 py-2.5 text-muted">{metric.weight}</td>
+                      <td className="tnum whitespace-nowrap px-2 py-2.5">
+                        <span className="text-ink">{metric.achieved}</span>
+                        <span className="text-[11px] text-faint"> · {metric.percent}%</span>
+                      </td>
+                      <td className="tnum whitespace-nowrap px-4 py-2.5 text-right font-semibold text-ink">
+                        {metric.earned} / {metric.weight}
+                      </td>
+                    </tr>
+                  ))}
+                  <tr className="bg-canvas">
+                    <td className="px-4 py-2.5 font-semibold text-ink" colSpan={3}>
+                      Total score
+                    </td>
+                    <td className="tnum px-2 py-2.5 font-semibold text-ink">{summary.maxScore}</td>
+                    <td className="px-2 py-2.5" />
+                    <td className="tnum px-4 py-2.5 text-right font-semibold text-ink">
+                      {summary.score} / {summary.maxScore}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p className="border-t border-line px-4 py-2 text-[12px] text-muted">
+              Earned = weight × (achieved ÷ monthly target), each metric capped at its full weight.
+              Monthly targets assume {summary.workingDays} working days.
+            </p>
+          </Card>
+
+          {/* ---- Daily work update ---- */}
           {canEdit && (
             <Card className="p-4">
               <SectionTitle
@@ -313,11 +340,11 @@ export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users,
                   </span>
                 }
               >
-                Today’s work update
+                Daily work update
               </SectionTitle>
               <form onSubmit={saveWork} className="space-y-3">
                 {formError && <InlineAlert tone="danger">{formError}</InlineAlert>}
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                <div className="grid grid-cols-2 gap-2 lg:grid-cols-6">
                   <div>
                     <label htmlFor="kpi-date" className="mb-1 block text-[12px] font-semibold text-ink">
                       Date
@@ -331,43 +358,71 @@ export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users,
                       className="h-9 w-full text-[13px]"
                     />
                   </div>
-                  {FIELDS.map((field) => (
-                    <div key={field.key}>
+                  {NUMBER_FIELDS.map((field) => (
+                    <div key={String(field.key)}>
                       <label
-                        htmlFor={`kpi-${field.key}`}
+                        htmlFor={`kpi-${String(field.key)}`}
                         className="mb-1 block text-[12px] font-semibold text-ink"
                       >
                         {field.label}
                       </label>
                       <TextInput
-                        id={`kpi-${field.key}`}
+                        id={`kpi-${String(field.key)}`}
                         type="number"
                         min={0}
                         inputMode="numeric"
                         placeholder="0"
-                        value={form[field.key]}
+                        value={String(form[field.key] ?? '')}
                         onChange={(e) => updateField(field.key, e.target.value)}
                         className="h-9 w-full text-[13px] tnum"
                       />
+                      <p className="mt-0.5 text-[11px] text-faint">{field.scored ? field.hint : `${field.hint} · not scored`}</p>
                     </div>
                   ))}
                 </div>
-                <div>
-                  <label htmlFor="kpi-note" className="mb-1 block text-[12px] font-semibold text-ink">
-                    Note (optional)
-                  </label>
-                  <Textarea
-                    id="kpi-note"
-                    rows={2}
-                    value={form.note}
-                    onChange={(e) => updateField('note', e.target.value)}
-                    placeholder="What did you work on today? Which area, how many shops…"
-                    className="w-full text-[13px]"
-                  />
+
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="kpi-closes-detail" className="mb-1 block text-[12px] font-semibold text-ink">
+                      Client name &amp; package value
+                    </label>
+                    <TextInput
+                      id="kpi-closes-detail"
+                      value={form.closesDetail}
+                      onChange={(e) => updateField('closesDetail', e.target.value)}
+                      placeholder="e.g. Al-Hera Diagnostic — DiagnosticPro Basic, 15,000৳"
+                      className="h-9 w-full text-[13px]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="kpi-note" className="mb-1 block text-[12px] font-semibold text-ink">
+                      Special note / tomorrow’s follow-up
+                    </label>
+                    <Textarea
+                      id="kpi-note"
+                      rows={2}
+                      value={form.note}
+                      onChange={(e) => updateField('note', e.target.value)}
+                      placeholder="Who asked for a call/meeting and at what time…"
+                      className="w-full text-[13px]"
+                    />
+                  </div>
                 </div>
+
+                <label className="flex cursor-pointer items-center gap-2 text-[13px] text-ink">
+                  <input
+                    type="checkbox"
+                    checked={form.leadSheet}
+                    onChange={(e) => updateField('leadSheet', e.target.checked)}
+                    className="h-4 w-4 cursor-pointer accent-[var(--brand,#4f46e5)]"
+                  />
+                  Lead sheet / call report updated today
+                  <span className="text-[11px] text-faint">(10-point quality metric — 26 days a month)</span>
+                </label>
+
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-[12px] text-muted">
-                    Points: calls 1 · WhatsApp 1 · follow-ups 2 · meetings 3 · closed 5
+                    Only outreach, follow-up, demos, closings and the lead-sheet tick count toward the score.
                   </p>
                   <div className="flex items-center gap-2">
                     <Button
@@ -390,46 +445,51 @@ export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users,
             </Card>
           )}
 
-          {/* -------- This month's updates -------- */}
+          {/* ---- Month history ---- */}
           <Card className="p-4">
             <SectionTitle
               right={
                 <span className="tnum text-[12px] text-muted">
-                  {summary.logs.length} {summary.logs.length === 1 ? 'entry' : 'entries'}
+                  {summary.updates.length} {summary.updates.length === 1 ? 'entry' : 'entries'}
                 </span>
               }
             >
-              Updates in {monthOptions}
+              Updates in {prettyMonth}
             </SectionTitle>
-            {summary.logs.length === 0 ? (
+            {summary.updates.length === 0 ? (
               <EmptyState
                 icon={<Target className="w-5 h-5" />}
                 title="No updates yet"
-                description="Fill the daily form above — every saved day adds to this month’s KPI points."
+                description="Fill the daily form above — every saved day feeds this month’s score."
               />
             ) : (
               <ul className="divide-y divide-line">
-                {summary.logs.map((log) => (
-                  <li key={log.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                {summary.updates.map((update) => (
+                  <li key={update.id} className="flex flex-wrap items-start justify-between gap-2 py-2.5">
                     <div className="min-w-0">
-                      <p className="text-[13px] font-semibold text-ink">{formatDay(log.workDate)}</p>
+                      <p className="text-[13px] font-semibold text-ink">{formatDay(update.workDate)}</p>
                       <p className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-muted">
-                        {log.calls > 0 && <span>{log.calls} calls</span>}
-                        {log.whatsapp > 0 && <span>{log.whatsapp} WhatsApp</span>}
-                        {log.followups > 0 && <span>{log.followups} follow-ups</span>}
-                        {log.meetings > 0 && <span>{log.meetings} meetings</span>}
-                        {log.closed > 0 && <span>{log.closed} closed</span>}
-                        {log.note && <span className="truncate max-w-full">{log.note}</span>}
+                        {update.outreach > 0 && <span>{update.outreach} outreach</span>}
+                        {update.followup > 0 && <span>{update.followup} follow-ups</span>}
+                        {update.replies > 0 && <span>{update.replies} positive replies</span>}
+                        {update.demos > 0 && <span>{update.demos} demos</span>}
+                        {update.closes > 0 && <span>{update.closes} closed</span>}
+                        {update.leadSheet && <span className="text-success-text">lead sheet ✓</span>}
                       </p>
+                      {update.closesDetail && (
+                        <p className="mt-0.5 truncate text-[12px] text-ink">{update.closesDetail}</p>
+                      )}
+                      {update.note && (
+                        <p className="mt-0.5 truncate text-[12px] text-muted">{update.note}</p>
+                      )}
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <Badge tone="brand">{log.points} pts</Badge>
+                    <div className="flex shrink-0 items-center gap-2">
                       {canEdit && (
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={() => editLog(log)}
-                          aria-label={`Edit ${formatDay(log.workDate)}`}
+                          onClick={() => editUpdate(update)}
+                          aria-label={`Edit ${formatDay(update.workDate)}`}
                         >
                           <Pencil className="w-3.5 h-3.5" /> Edit
                         </Button>
@@ -441,78 +501,52 @@ export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users,
             )}
           </Card>
 
-          {/* -------- Team targets (admin) -------- */}
+          {/* ---- Team score (admin) ---- */}
           {isAdmin && (
             <Card className="p-4">
-              <SectionTitle
-                right={<span className="text-[12px] text-muted">{monthOptions}</span>}
-              >
-                Team KPI — set monthly targets
+              <SectionTitle right={<span className="text-[12px] text-muted">{prettyMonth}</span>}>
+                Team KPI score
               </SectionTitle>
               <div className="space-y-2.5">
-                {team.map((row) => {
-                  const percent = row.target > 0 ? Math.round((row.points / row.target) * 100) : 0;
-                  return (
-                    <div
-                      key={row.userId}
-                      className="flex flex-wrap items-center gap-2 rounded-lg border border-line px-2.5 py-2"
-                    >
-                      <div className="flex min-w-0 flex-1 items-center gap-2">
-                        <Avatar name={row.name} color={row.avatarColor} size="sm" />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setViewingId(row.userId === currentUser.id ? null : row.userId)}
-                              className="truncate text-[13px] font-semibold text-ink hover:underline"
-                            >
-                              {row.name}
-                            </button>
-                            {row.role === 'admin' && <Badge tone="neutral">Admin</Badge>}
-                            {row.daysLogged === 0 && <Badge tone="warning">No updates</Badge>}
-                          </div>
-                          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-canvas">
-                            <div
-                              className={`h-full rounded-full ${percent >= 100 ? 'bg-success-text' : 'bg-brand'}`}
-                              style={{ width: `${Math.min(percent, 100)}%` }}
-                            />
-                          </div>
-                          <p className="mt-0.5 tnum text-[11px] text-muted">
-                            {row.points} pts{row.target > 0 ? ` / ${row.target}` : ''} · {row.daysLogged}{' '}
-                            day{row.daysLogged === 1 ? '' : 's'}
-                          </p>
-                        </div>
-                      </div>
+                {team.map((row) => (
+                  <div
+                    key={row.userId}
+                    className="flex flex-wrap items-center gap-2 rounded-lg border border-line px-2.5 py-2"
+                  >
+                    <Avatar name={row.name} color={row.avatarColor} size="sm" />
+                    <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
-                        <TextInput
-                          type="number"
-                          min={0}
-                          inputMode="numeric"
-                          value={targetDraft[row.userId] ?? ''}
-                          onChange={(e) =>
-                            setTargetDraft((prev) => ({ ...prev, [row.userId]: e.target.value }))
-                          }
-                          placeholder="Target"
-                          aria-label={`KPI target for ${row.name}`}
-                          className="h-9 w-[92px] text-[13px] tnum"
-                        />
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => saveTarget(row.userId)}
-                          disabled={savingTarget === row.userId}
+                        <button
+                          type="button"
+                          onClick={() => setViewingId(row.userId === currentUser.id ? null : row.userId)}
+                          className="truncate text-[13px] font-semibold text-ink hover:underline"
                         >
-                          {savingTarget === row.userId ? 'Saving…' : 'Set'}
-                        </Button>
+                          {row.name}
+                        </button>
+                        {row.role === 'admin' && <Badge tone="neutral">Admin</Badge>}
+                        {row.daysReported === 0 && <Badge tone="warning">No updates</Badge>}
                       </div>
+                      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-canvas">
+                        <div
+                          className={`h-full rounded-full ${row.score >= 100 ? 'bg-success-text' : 'bg-brand'}`}
+                          style={{ width: `${Math.min(row.score, 100)}%` }}
+                        />
+                      </div>
+                      <p className="mt-0.5 tnum text-[11px] text-muted">
+                        {row.score} / 100 · {row.daysReported} day{row.daysReported === 1 ? '' : 's'} updated
+                        {row.lastLogDate ? ` · last ${row.lastLogDate}` : ''}
+                      </p>
                     </div>
-                  );
-                })}
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => setViewingId(row.userId === currentUser.id ? null : row.userId)}
+                    >
+                      View
+                    </Button>
+                  </div>
+                ))}
               </div>
-              <p className="mt-2 flex items-center gap-1.5 text-[12px] text-muted">
-                <TrendingUp className="w-3.5 h-3.5" />
-                A target of 0 hides the progress bar for that member.
-              </p>
             </Card>
           )}
         </>
@@ -520,9 +554,3 @@ export const KpiView: React.FC<{ users: User[]; currentUser: User }> = ({ users,
     </div>
   );
 };
-
-function daysLeft(): number {
-  const now = new Date();
-  const last = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-  return Math.max(last - now.getDate() + 1, 1);
-}

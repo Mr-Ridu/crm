@@ -126,31 +126,27 @@ export function initDatabase() {
 
     CREATE INDEX IF NOT EXISTS idx_district_alloc_user ON district_allocations(user_id);
 
-    -- Monthly KPI target per member (admin sets it).
-    CREATE TABLE IF NOT EXISTS kpi_targets (
-      user_id INTEGER NOT NULL,
-      month TEXT NOT NULL,
-      target_points INTEGER NOT NULL DEFAULT 0,
-      updated_at TEXT NOT NULL,
-      PRIMARY KEY (user_id, month)
-    );
-
-    -- One work update per member per day; KPI points are computed from these.
-    CREATE TABLE IF NOT EXISTS kpi_logs (
+    -- One work update per member per day; the KPI score is computed from these.
+    -- (kpi_logs / kpi_targets were an earlier shape that never shipped.)
+    DROP TABLE IF EXISTS kpi_logs;
+    DROP TABLE IF EXISTS kpi_targets;
+    CREATE TABLE IF NOT EXISTS kpi_updates (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id INTEGER NOT NULL,
       work_date TEXT NOT NULL,
-      calls INTEGER NOT NULL DEFAULT 0,
-      whatsapp INTEGER NOT NULL DEFAULT 0,
-      followups INTEGER NOT NULL DEFAULT 0,
-      meetings INTEGER NOT NULL DEFAULT 0,
-      closed INTEGER NOT NULL DEFAULT 0,
+      outreach INTEGER NOT NULL DEFAULT 0,
+      followup INTEGER NOT NULL DEFAULT 0,
+      replies INTEGER NOT NULL DEFAULT 0,
+      demos INTEGER NOT NULL DEFAULT 0,
+      closes INTEGER NOT NULL DEFAULT 0,
+      closes_detail TEXT NOT NULL DEFAULT '',
+      lead_sheet INTEGER NOT NULL DEFAULT 0,
       note TEXT NOT NULL DEFAULT '',
       updated_at TEXT NOT NULL,
       UNIQUE (user_id, work_date)
     );
 
-    CREATE INDEX IF NOT EXISTS idx_kpi_logs_month ON kpi_logs(work_date);
+    CREATE INDEX IF NOT EXISTS idx_kpi_updates_month ON kpi_updates(work_date);
 
     -- Niche campaigns created by hand (before their leads are uploaded), so the
     -- districts can be divided up front. Campaigns with leads are derived from
